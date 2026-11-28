@@ -8,10 +8,13 @@ pipeline {
     }
 
     environment {
-        IMAGE_REPO   = 'omarabdo4/butcher-cars-backend'
-        IMAGE_TAG    = "v1.1.${BUILD_NUMBER}"
+        AWS_REGION   = 'us-east-1'
+        ECR_REGISTRY = '972243443809.dkr.ecr.us-east-1.amazonaws.com'
+        BASE_IMAGE   = 'omarabdo4/butcher-cars-backend'
+        IMAGE_REPO   = "${ECR_REGISTRY}/ironclad-backend"
+        IMAGE_TAG    = "v1.2.${BUILD_NUMBER}"
         GITOPS_REPO  = 'github.com/OmarAbdo74-B1/ironclad-eks-platform.git'
-        OVERLAY_PATH = 'app/overlays/dev'
+        OVERLAY_PATH = 'aws/overlays/dev'
         TRIVY_SERVER = 'http://trivy:4954'
     }
 
@@ -74,14 +77,15 @@ pipeline {
             }
         }
 
-        stage('Push Image') {
+        stage('Push Image to ECR') {
             steps {
                 withCredentials([usernamePassword(
-                        credentialsId: 'dockerhub-credentials',
-                        usernameVariable: 'DH_USER',
-                        passwordVariable: 'DH_TOKEN')]) {
+                        credentialsId: 'aws-ecr-jenkins',
+                        usernameVariable: 'AWS_ACCESS_KEY_ID',
+                        passwordVariable: 'AWS_SECRET_ACCESS_KEY')]) {
                     sh '''
-                        echo "$DH_TOKEN" | docker login -u "$DH_USER" --password-stdin
+                        export AWS_DEFAULT_REGION="$AWS_REGION"
+                        aws ecr get-login-password | docker login --username AWS --password-stdin "$ECR_REGISTRY"
                         docker push "$IMAGE_REPO:$IMAGE_TAG"
                     '''
                 }
@@ -99,12 +103,12 @@ pipeline {
                         git clone "https://${GIT_USER}:${GIT_TOKEN}@${GITOPS_REPO}" gitops
                         cd "gitops/${OVERLAY_PATH}"
 
-                        kustomize edit set image "${IMAGE_REPO}=${IMAGE_REPO}:${IMAGE_TAG}"
+                        kustomize edit set image "${BASE_IMAGE}=${IMAGE_REPO}:${IMAGE_TAG}"
 
                         git config user.name  "Jenkins CI"
                         git config user.email "jenkins@ironclad.local"
                         git add kustomization.yaml
-                        git commit -m "ci(backend): deploy ${IMAGE_TAG} to dev" || { echo "No changes"; exit 0; }
+                        git commit -m "ci(backend): deploy ${IMAGE_TAG} to dev (aws)" || { echo "No changes"; exit 0; }
                         git pull --rebase origin main
                         git push origin main
                     '''
@@ -115,7 +119,7 @@ pipeline {
 
     post {
         always {
-            sh 'docker logout || true'
+            sh 'docker logout "$ECR_REGISTRY" || true'
             sh 'docker rmi "$IMAGE_REPO:$IMAGE_TAG" "$IMAGE_REPO:test-$BUILD_NUMBER" || true'
             cleanWs()
         }
